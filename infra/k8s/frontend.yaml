@@ -3,8 +3,17 @@ kind: Deployment
 metadata:
   name: autojob-web
   namespace: autojob
+  labels:
+    app: autojob-web
+    app.kubernetes.io/part-of: autojob
 spec:
   replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: autojob-web
@@ -13,22 +22,73 @@ spec:
       labels:
         app: autojob-web
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: web
-          image: autojob-web:latest
+          image: ghcr.io/your-org/autojob-web:2.0.0
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 80
+            - name: http
+              containerPort: 8080
+          env:
+            - name: API_UPSTREAM
+              value: autojob-api:8000
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nginx-conf
+          emptyDir: {}
+        - name: nginx-cache
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: autojob-web
   namespace: autojob
+  labels:
+    app: autojob-web
 spec:
+  type: ClusterIP
   selector:
     app: autojob-web
   ports:
-    - port: 80
-      targetPort: 80
-
+    - name: http
+      port: 80
+      targetPort: http

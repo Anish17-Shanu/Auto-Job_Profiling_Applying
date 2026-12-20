@@ -1,49 +1,127 @@
+from datetime import timedelta
+
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from app.models.entities import ApplicationStatus, ApplicationTarget, CandidateProfile, ExternalJob, MatchRun, ResumeApprovalStatus
-from app.repositories.pipeline_repository import MatchRepository
-from app.schemas.domain import DashboardSummary, MatchRunRead
+from app.core.database import as_utc, utcnow
+from app.models.entities import (
+    ApplicationStatus,
+    ApplicationTarget,
+    CandidateProfile,
+    ExternalJob,
+    JobSource,
+    JobStatus,
+    MatchRun,
+    ResumeVersion,
+    WorkerHeartbeat,
+)
+from app.services import queue_service
 
 
-class DashboardService:
-    def __init__(self) -> None:
-        self.match_repository = MatchRepository()
+def summary(db: Session, org_id: int) -> dict:
+    now = utcnow()
+    imported_jobs = _count(db, ExternalJob.id, ExternalJob.organization_id == org_id)
+    active_jobs = _count(db, ExternalJob.id, ExternalJob.organization_id == org_id, ExternalJob.status == JobStatus.active)
+    candidates = _count(db, CandidateProfile.id, CandidateProfile.organization_id == org_id, CandidateProfile.is_archived.is_(False))
+    tailored_resumes = _count(
+        db, ResumeVersion.id, ResumeVersion.match_run.has(MatchRun.organization_id == org_id)
+    )
+    approved_resumes = _count(
+        db,
+        ResumeVersion.id,
+        ResumeVersion.match_run.has(MatchRun.organization_id == org_id),
+        ResumeVersion.approved.is_(True),
+    )
+    pending_review = _count(
+        db,
+        ResumeVersion.id,
+        ResumeVersion.match_run.has(MatchRun.organization_id == org_id),
+        ResumeVersion.approved.is_(False),
+    )
+    application_targets = _count(db, ApplicationTarget.id, ApplicationTarget.organization_id == org_id)
+    submitted = _count(
+        db,
+        ApplicationTarget.id,
+        ApplicationTarget.organization_id == org_id,
+        ApplicationTarget.status == ApplicationStatus.submitted,
+    )
+    failed = _count(
+        db,
+        ApplicationTarget.id,
+        ApplicationTarget.organization_id == org_id,
+        ApplicationTarget.status.in_([ApplicationStatus.failed, ApplicationStatus.needs_manual_action]),
+    )
+    sources = _count(db, JobSource.id, JobSource.organization_id == org_id)
+    sources_due = _count(
+        db,
+        JobSource.id,
+        JobSource.organization_id == org_id,
+        JobSource.is_active.is_(True),
+        JobSource.next_sync_at <= now,
+    )
+    avg_score = db.scalar(
+        select(func.avg(MatchRun.score)).where(MatchRun.organization_id == org_id, MatchRun.score.is_not(None))
+    )
 
-    def get_summary(self, session: Session, organization_id: int) -> DashboardSummary:
-        latest_matches = self.match_repository.list_for_org(session, organization_id)[:5]
-        avg_score = session.scalar(select(func.avg(MatchRun.score)).where(MatchRun.organization_id == organization_id))
-        return DashboardSummary(
-            imported_jobs=session.scalar(
-                select(func.count()).select_from(ExternalJob).where(ExternalJob.organization_id == organization_id)
+    recent_matches = list(
+        db.scalars(
+            select(MatchRun)
+            .where(MatchRun.organization_id == org_id)
+            .options(
+                selectinload(MatchRun.candidate_profile),
+                selectinload(MatchRun.external_job),
+                selectinload(MatchRun.resume_version),
             )
-            or 0,
-            candidates=session.scalar(
-                select(func.count()).select_from(CandidateProfile).where(CandidateProfile.organization_id == organization_id)
+            .order_by(MatchRun.created_at.desc())
+            .limit(5)
+        ).all()
+    )
+    recent_applications = list(
+        db.scalars(
+            select(ApplicationTarget)
+            .where(ApplicationTarget.organization_id == org_id)
+            .options(
+                selectinload(ApplicationTarget.external_job),
+                selectinload(ApplicationTarget.events),
+                selectinload(ApplicationTarget.match_run).selectinload(MatchRun.candidate_profile),
+                selectinload(ApplicationTarget.match_run).selectinload(MatchRun.resume_version),
             )
-            or 0,
-            tailored_resumes=session.scalar(
-                select(func.count()).select_from(MatchRun).where(MatchRun.organization_id == organization_id)
-            )
-            or 0,
-            approved_resumes=session.scalar(
-                select(func.count()).select_from(MatchRun).where(
-                    MatchRun.organization_id == organization_id,
-                    MatchRun.approval_status == ResumeApprovalStatus.approved,
-                )
-            )
-            or 0,
-            application_targets=session.scalar(
-                select(func.count()).select_from(ApplicationTarget).where(ApplicationTarget.organization_id == organization_id)
-            )
-            or 0,
-            submitted_applications=session.scalar(
-                select(func.count()).select_from(ApplicationTarget).where(
-                    ApplicationTarget.organization_id == organization_id,
-                    ApplicationTarget.status == ApplicationStatus.submitted,
-                )
-            )
-            or 0,
-            avg_score=round(float(avg_score or 0.0), 2),
-            latest_matches=[MatchRunRead.model_validate(run) for run in latest_matches],
+            .order_by(ApplicationTarget.created_at.desc())
+            .limit(5)
+        ).all()
+    )
+    heartbeats = []
+    for beat in db.scalars(select(WorkerHeartbeat).order_by(WorkerHeartbeat.last_seen_at.desc())).all():
+        last_seen = as_utc(beat.last_seen_at)
+        stale = last_seen is None or (now - last_seen) > timedelta(minutes=10)
+        heartbeats.append(
+            {
+                "worker_name": beat.worker_name,
+                "kind": beat.kind,
+                "last_seen_at": last_seen.isoformat() if last_seen else None,
+                "stale": stale,
+                "details": beat.details or {},
+            }
         )
+    return {
+        "imported_jobs": imported_jobs,
+        "active_jobs": active_jobs,
+        "candidates": candidates,
+        "tailored_resumes": tailored_resumes,
+        "approved_resumes": approved_resumes,
+        "application_targets": application_targets,
+        "submitted_applications": submitted,
+        "pending_review": pending_review,
+        "failed_applications": failed,
+        "avg_score": round(float(avg_score or 0), 1),
+        "sources": sources,
+        "sources_due": sources_due,
+        "recent_matches": recent_matches,
+        "recent_applications": recent_applications,
+        "worker_heartbeats": heartbeats,
+        "queue": queue_service.queue_counts(db),
+    }
+
+
+def _count(db: Session, column, *conditions) -> int:
+    return int(db.scalar(select(func.count(column)).where(*conditions)) or 0)

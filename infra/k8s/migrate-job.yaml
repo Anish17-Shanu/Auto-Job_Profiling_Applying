@@ -1,0 +1,51 @@
+# One-shot schema migration. Delete and re-create (or use a Helm hook) when
+# the image tag changes, then roll the API/worker/scheduler deployments.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: autojob-migrate
+  namespace: autojob
+  labels:
+    app.kubernetes.io/part-of: autojob
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: autojob-migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/your-org/autojob-api:2.0.0
+          command: ["alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: autojob-config
+            - secretRef:
+                name: autojob-secrets
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

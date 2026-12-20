@@ -1,20 +1,26 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: autojob-ingress
+  name: autojob
   namespace: autojob
+  labels:
+    app.kubernetes.io/part-of: autojob
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "12m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    # cert-manager.io/cluster-issuer: letsencrypt-prod
 spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - autojob.example.com
+      secretName: autojob-tls
   rules:
-    - host: autojob.local
+    - host: autojob.example.com
       http:
         paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: autojob-web
-                port:
-                  number: 80
           - path: /api
             pathType: Prefix
             backend:
@@ -22,4 +28,10 @@ spec:
                 name: autojob-api
                 port:
                   number: 8000
-
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: autojob-web
+                port:
+                  number: 80

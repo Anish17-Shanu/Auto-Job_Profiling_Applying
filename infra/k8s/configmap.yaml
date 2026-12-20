@@ -3,11 +3,29 @@ kind: ConfigMap
 metadata:
   name: autojob-config
   namespace: autojob
+  labels:
+    app.kubernetes.io/part-of: autojob
 data:
-  APP_NAME: Auto-Job Profiling Applying API
+  APP_NAME: AutoJob
   ENVIRONMENT: production
-  ACCESS_TOKEN_EXPIRE_MINUTES: "720"
-  CORS_ORIGINS: http://autojob-web
-  API_BASE_URL: http://autojob-api:8000
+  DEBUG: "false"
+  APP_BASE_URL: https://autojob.example.com
+  CORS_ORIGINS: https://autojob.example.com
+  ALLOWED_HOSTS: autojob.example.com
+  COOKIE_SECURE: "true"
+  ACCESS_TOKEN_MINUTES: "15"
+  REFRESH_TOKEN_DAYS: "30"
+  ALLOW_REGISTRATION: "false"
+  SEED_DEMO: "false"
+  STORAGE_DIR: /app/data
+  MAX_UPLOAD_MB: "10"
+  ALLOW_PRIVATE_URL_IMPORT: "false"
+  SMTP_HOST: ""
+  SMTP_PORT: "587"
+  SMTP_STARTTLS: "true"
+  SMTP_SSL: "false"
   WORKER_POLL_SECONDS: "3"
-
+  WORKER_STALE_MINUTES: "20"
+  QUEUE_MAX_ATTEMPTS: "5"
+  SCHEDULER_POLL_SECONDS: "30"
+  METRICS_ENABLED: "true"

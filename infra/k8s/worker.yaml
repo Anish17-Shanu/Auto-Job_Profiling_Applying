@@ -3,8 +3,12 @@ kind: Deployment
 metadata:
   name: autojob-worker
   namespace: autojob
+  labels:
+    app: autojob-worker
+    app.kubernetes.io/part-of: autojob
 spec:
-  replicas: 2
+  replicas: 1
+  revisionHistoryLimit: 3
   selector:
     matchLabels:
       app: autojob-worker
@@ -13,13 +17,68 @@ spec:
       labels:
         app: autojob-worker
     spec:
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: worker
-          image: autojob-worker:latest
+          image: ghcr.io/your-org/autojob-api:2.0.0
           imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "app.worker.runner"]
           envFrom:
             - configMapRef:
                 name: autojob-config
             - secretRef:
                 name: autojob-secrets
-
+          env:
+            - name: WORKER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "from app.core.database import SessionLocal; from sqlalchemy import text; db=SessionLocal(); db.execute(text('SELECT 1')); db.close()"
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "from app.core.database import SessionLocal; from sqlalchemy import text; db=SessionLocal(); db.execute(text('SELECT 1')); db.close()"
+            initialDelaySeconds: 45
+            periodSeconds: 60
+            timeoutSeconds: 10
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: autojob-data
+        - name: tmp
+          emptyDir: {}

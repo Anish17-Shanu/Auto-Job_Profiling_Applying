@@ -1,0 +1,16 @@
+# Shared application storage (uploaded resumes and generated packets).
+# ReadWriteMany is required for more than one API replica. Use a storage class
+# backed by NFS/EFS/Azure Files, or set api replicas to 1 with a RWO volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: autojob-data
+  namespace: autojob
+  labels:
+    app.kubernetes.io/part-of: autojob
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 10Gi

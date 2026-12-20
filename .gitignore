@@ -1,14 +1,35 @@
+# Secrets and local configuration
 .env
+.env.*
+!.env.example
+
+# Python
 .venv/
 venv/
 __pycache__/
-.pytest_cache/
 *.pyc
-dist/
-build/
-node_modules/
-.DS_Store
+*.pyo
+.pytest_cache/
+.ruff_cache/
 coverage/
 htmlcov/
+
+# Local data and databases
 backend/autojob.db
+backend/autojob.db-shm
+backend/autojob.db-wal
+backend/data/
+data/
 run-logs/
+
+# Frontend
+node_modules/
+dist/
+build/
+.vite/
+
+# Tooling
+.DS_Store
+Thumbs.db
+playwright-report/
+test-results/
